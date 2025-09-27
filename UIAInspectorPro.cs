@@ -34,7 +34,7 @@ namespace UIAInspectorPro
         private CheckBox visibleOnlyCheck;
         private CheckBox spyCheck;
         private Label statusLabel;
-        private Button refreshBtn, deepScanBtn, focusWinBtn, focusElBtn, highlightElBtn, highlightAllBtn, addMacroBtn, runMacroBtn, copyMacroBtn, clearMacroBtn, mapBrowserBtn, loadFullTreeBtn, cancelLoadBtn;
+        private Button refreshBtn, deepScanBtn, focusWinBtn, focusElBtn, highlightElBtn, highlightAllBtn, addMacroBtn, runMacroBtn, copyMacroBtn, clearMacroBtn, mapBrowserBtn, loadFullTreeBtn, cancelLoadBtn, rebuildTreeBtn;
         private NumericUpDown maxDepthSelector;
 
         public UIAInspectorForm()
@@ -126,6 +126,8 @@ namespace UIAInspectorPro
             highlightAllBtn.Click += (s, e) => HighlightAllInWindow();
             loadFullTreeBtn = new Button { Text = "📊 Load Full", BackColor = Color.FromArgb(0, 123, 255), ForeColor = Color.White, AutoSize = true };
             loadFullTreeBtn.Click += (s, e) => LoadFullTree();
+            rebuildTreeBtn = new Button { Text = "🔄 Rebuild Tree", BackColor = Color.FromArgb(40, 167, 69), ForeColor = Color.White, AutoSize = true };
+            rebuildTreeBtn.Click += (s, e) => RebuildCompleteTree();
             cancelLoadBtn = new Button { Text = "⏹ Cancel", BackColor = Color.FromArgb(220, 53, 69), ForeColor = Color.White, AutoSize = true, Enabled = false };
             cancelLoadBtn.Click += (s, e) => CancelTreeLoad();
             Label depthLabel = new Label { Text = "Depth:", AutoSize = true };
@@ -137,6 +139,7 @@ namespace UIAInspectorPro
             treeButtons.Controls.Add(highlightElBtn);
             treeButtons.Controls.Add(highlightAllBtn);
             treeButtons.Controls.Add(loadFullTreeBtn);
+            treeButtons.Controls.Add(rebuildTreeBtn);
             treeButtons.Controls.Add(cancelLoadBtn);
             treeButtons.Controls.Add(depthLabel);
             treeButtons.Controls.Add(maxDepthSelector);
@@ -1315,11 +1318,24 @@ var root = AutomationElement.RootElement;
             });
         }
         
+        private void RebuildCompleteTree()
+        {
+            if (selectedWindow == null)
+            {
+                MessageBox.Show("Please select a window first", "Info");
+                return;
+            }
+            
+            statusLabel.Text = "Rebuilding complete tree...";
+            BuildRootTree(selectedWindow);
+        }
+        
         private void CancelTreeLoad()
         {
             treeLoadCancellation?.Cancel();
             cancelLoadBtn.Enabled = false;
             loadFullTreeBtn.Enabled = true;
+            rebuildTreeBtn.Enabled = true;
             statusLabel.Text = "Tree loading cancelled";
         }
 
