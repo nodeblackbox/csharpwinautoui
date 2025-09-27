@@ -1,0 +1,3 @@
+@echo off
+echo Starting C# UIA Inspector PRO...
+start "UIA Inspector PRO" "bin\Debug\net48\UIAInspectorPro.exe"
