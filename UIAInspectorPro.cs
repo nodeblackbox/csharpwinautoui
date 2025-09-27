@@ -296,110 +296,60 @@ namespace UIAInspectorPro
             }
         }
 
-        // ---------------- UIA Tree ----------------
-        private CancellationTokenSource treeLoadCancellation;
-        private readonly object treeLock = new object();
+        // ---------------- UIA Elements List ----------------
+        private List<AutomationElement> allElementsList = new List<AutomationElement>();
         
         private void BuildRootTree(AutomationElement root)
         {
-            // Cancel any existing tree load operation
-            treeLoadCancellation?.Cancel();
-            treeLoadCancellation = new CancellationTokenSource();
-            var token = treeLoadCancellation.Token;
+            statusLabel.Text = "Loading ALL elements...";
             
-            uiaTreeView.BeginUpdate();
-            uiaTreeView.Nodes.Clear();
-            nodeToElement.Clear();
-            
-            var rootNode = uiaTreeView.Nodes.Add(GetNodeText(root));
-            rootNode.Tag = root;
-            nodeToElement[rootNode] = root;
-            
-            statusLabel.Text = "Building complete element tree...";
-            
-            // Use the SAME method as highlight to build the complete tree
-            Task.Run(() => BuildCompleteTree(rootNode, root, token));
-        }
-        
-        private void BuildCompleteTree(TreeNode rootNode, AutomationElement rootElement, CancellationToken token)
-        {
-            try
+            Task.Run(() =>
             {
-                // Get ALL elements using the same FindAll method as highlighting
-                var allElements = new List<AutomationElement>();
                 try
                 {
-                    var found = rootElement.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                    // Get ALL elements using FindAll - SAME as highlighting
+                    var elements = new List<AutomationElement>();
+                    elements.Add(root); // Add root first
+                    
+                    var found = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
                     foreach (AutomationElement element in found)
                     {
-                        allElements.Add(element);
+                        elements.Add(element);
                     }
-                }
-                catch
-                {
-                    // Fallback to tree walking if FindAll fails
-                    UIA.WalkTree(rootElement, el => allElements.Add(el), maxDepth: 10);
-                }
-                
-                // Build a hierarchical tree structure
-                var elementMap = new Dictionary<AutomationElement, TreeNode>();
-                elementMap[rootElement] = rootNode;
-                
-                this.Invoke((Action)(() =>
-                {
-                    uiaTreeView.BeginUpdate();
                     
-                    foreach (var element in allElements)
+                    allElementsList = elements;
+                    
+                    this.Invoke((Action)(() =>
                     {
-                        if (token.IsCancellationRequested) break;
+                        uiaTreeView.BeginUpdate();
+                        uiaTreeView.Nodes.Clear();
+                        nodeToElement.Clear();
                         
-                        try
+                        // Add all elements to tree
+                        foreach (var element in elements)
                         {
-                            // Find the parent of this element
-                            TreeNode parentNode = rootNode;
-                            AutomationElement parentElement = FindParentInList(element, allElements);
-                            
-                            if (parentElement != null && elementMap.ContainsKey(parentElement))
+                            try
                             {
-                                parentNode = elementMap[parentElement];
-                            }
-                            
-                            // Create node for this element
-                            var node = parentNode.Nodes.Add(GetNodeText(element));
-                            node.Tag = element;
-                            lock (treeLock)
-                            {
+                                var nodeText = GetDetailedNodeText(element);
+                                var node = uiaTreeView.Nodes.Add(nodeText);
+                                node.Tag = element;
                                 nodeToElement[node] = element;
                             }
-                            elementMap[element] = node;
+                            catch { }
                         }
-                        catch { }
-                    }
-                    
-                    uiaTreeView.EndUpdate();
-                    rootNode.ExpandAll();
-                    statusLabel.Text = $"Tree loaded with {allElements.Count} elements";
-                }));
-            }
-            catch (Exception ex)
-            {
-                this.Invoke((Action)(() => statusLabel.Text = $"Error building tree: {ex.Message}"));
-            }
+                        
+                        uiaTreeView.EndUpdate();
+                        statusLabel.Text = $"Loaded {elements.Count} elements - ALL VISIBLE!";
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    this.Invoke((Action)(() => statusLabel.Text = $"Error: {ex.Message}"));
+                }
+            });
         }
         
-        private AutomationElement FindParentInList(AutomationElement element, List<AutomationElement> allElements)
-        {
-            try
-            {
-                var walker = TreeWalker.RawViewWalker;
-                var parent = walker.GetParent(element);
-                return allElements.FirstOrDefault(el => el.Equals(parent));
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        // Removed complex tree methods - using simple flat list now
         
         private string GetNodeText(AutomationElement element)
         {
@@ -419,6 +369,85 @@ namespace UIAInspectorPro
             catch
             {
                 return "(unknown)";
+            }
+        }
+        
+        private string GetDetailedNodeText(AutomationElement element)
+        {
+            try
+            {
+                var name = element.Current.Name ?? "";
+                var controlType = element.Current.ControlType.LocalizedControlType ?? "Unknown";
+                var className = element.Current.ClassName ?? "";
+                var automationId = element.Current.AutomationId ?? "";
+                var bounds = element.Current.BoundingRectangle;
+                
+                var details = $"[{controlType}]";
+                
+                if (!string.IsNullOrEmpty(name))
+                    details += $" Name: '{name}'";
+                    
+                if (!string.IsNullOrEmpty(automationId))
+                    details += $" ID: '{automationId}'";
+                    
+                if (!string.IsNullOrEmpty(className))
+                    details += $" Class: '{className}'";
+                    
+                details += $" Bounds: ({bounds.X},{bounds.Y},{bounds.Width},{bounds.Height})";
+                
+                return details;
+            }
+            catch
+            {
+                return "[Error reading element]";
+            }
+        }
+        
+        private void FilterElements(string searchText)
+        {
+            if (allElementsList.Count == 0) return;
+            
+            uiaTreeView.BeginUpdate();
+            uiaTreeView.Nodes.Clear();
+            nodeToElement.Clear();
+            
+            if (string.IsNullOrEmpty(searchText))
+            {
+                // Show all elements
+                foreach (var element in allElementsList)
+                {
+                    try
+                    {
+                        var nodeText = GetDetailedNodeText(element);
+                        var node = uiaTreeView.Nodes.Add(nodeText);
+                        node.Tag = element;
+                        nodeToElement[node] = element;
+                    }
+                    catch { }
+                }
+            }
+            else
+            {
+                // Filter elements by search text
+                foreach (var element in allElementsList)
+                {
+                    try
+                    {
+                        var nodeText = GetDetailedNodeText(element);
+                        if (nodeText.ToLower().Contains(searchText.ToLower()))
+                        {
+                            var node = uiaTreeView.Nodes.Add(nodeText);
+                            node.Tag = element;
+                            nodeToElement[node] = element;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            
+            uiaTreeView.EndUpdate();
+            statusLabel.Text = $"Showing {uiaTreeView.Nodes.Count} of {allElementsList.Count} elements";
+        }
             }
         }
         
@@ -568,48 +597,7 @@ namespace UIAInspectorPro
             }
         }
 
-        private void OnTreeExpand(object sender, TreeNodeMouseClickEventArgs e)
-        {
-            if (e.Node.Nodes.Count != 1 || e.Node.Nodes[0].Text != "(loading...)") return;
-            
-            e.Node.Nodes.Clear();
-            if (!nodeToElement.ContainsKey(e.Node)) return;
-            
-            var el = nodeToElement[e.Node];
-            if (el == null) return;
-            
-            statusLabel.Text = "Loading children...";
-            
-            // Use cached loading for better performance
-            Task.Run(() =>
-            {
-                var children = UIA.GetChildrenCached(el);
-                this.Invoke((Action)(() =>
-                {
-                    uiaTreeView.BeginUpdate();
-                    foreach (var child in children)
-                    {
-                        try
-                        {
-                            var childNode = e.Node.Nodes.Add(GetNodeText(child));
-                            childNode.Tag = child;
-                            lock (treeLock)
-                            {
-                                nodeToElement[childNode] = child;
-                            }
-                            if (UIA.HasChildren(child))
-                            {
-                                childNode.Nodes.Add("(loading...)");
-                            }
-                        }
-                        catch { }
-                    }
-                    uiaTreeView.EndUpdate();
-                    e.Node.Expand();
-                    statusLabel.Text = $"Loaded {children.Count} children";
-                }));
-            });
-        }
+        // Removed OnTreeExpand - using flat list now
 
         private void OnElementSelect(object sender, TreeViewEventArgs e)
         {

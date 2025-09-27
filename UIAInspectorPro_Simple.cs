@@ -596,46 +596,233 @@ namespace UIAInspectorPro
             string action = actionCombo.Text;
             var el = selectedElement;
             
+            // Generate finding code with proper escaping
             string finding = "";
+            string comment = "";
+            
             if (!string.IsNullOrEmpty(el.Current.AutomationId))
-                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, \"{el.Current.AutomationId}\"));";
+            {
+                var escapedId = el.Current.AutomationId.Replace("\"", "\\\"").Replace("\\", "\\\\");
+                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, \"{escapedId}\"));";
+                comment = $"// Finding by AutomationId: {el.Current.AutomationId}";
+            }
             else if (!string.IsNullOrEmpty(el.Current.Name))
-                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, \"{el.Current.Name}\"));";
+            {
+                var escapedName = el.Current.Name.Replace("\"", "\\\"").Replace("\\", "\\\\");
+                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, \"{escapedName}\"));";
+                comment = $"// Finding by Name: {el.Current.Name}";
+            }
             else if (!string.IsNullOrEmpty(el.Current.ClassName))
-                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ClassNameProperty, \"{el.Current.ClassName}\"));";
+            {
+                var escapedClass = el.Current.ClassName.Replace("\"", "\\\"").Replace("\\", "\\\\");
+                finding = $"var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ClassNameProperty, \"{escapedClass}\"));";
+                comment = $"// Finding by ClassName: {el.Current.ClassName}";
+            }
             else
-                finding = "var element = // TODO: Add search criteria";
+            {
+                finding = "// TODO: No reliable property found for this element";
+                comment = $"// Element: {el.Current.ControlType.LocalizedControlType}";
+            }
 
+            // Generate action code that matches what ExecuteMacroCode expects
             string actCode = action switch
             {
-                "Click" => "var pattern = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern); pattern.Invoke();",
+                "Click" => "var pattern = (InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern);\npattern.Invoke();",
                 "SetFocus" => "element.SetFocus();",
-                "SetValue" => "var pattern = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern); pattern.SetValue(\"Your value here\");",
-                "SendKeys" => "element.SetFocus(); SendKeys.SendWait(\"Your keys here\");",
-                "Toggle" => "var pattern = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern); pattern.Toggle();",
-                "Select" => "var pattern = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern); pattern.Select();",
-                "GetText" => "var text = element.Current.Name; Console.WriteLine($\"Text: {text}\");",
-                "Highlight" => "// Highlight element",
-                _ => $"// {action}"
+                "SetValue" => "var pattern = (ValuePattern)element.GetCurrentPattern(ValuePattern.Pattern);\npattern.SetValue(\"Enter your text here\");",
+                "SendKeys" => "element.SetFocus();\nSendKeys.SendWait(\"Enter your keys here\");",
+                "Toggle" => "var pattern = (TogglePattern)element.GetCurrentPattern(TogglePattern.Pattern);\npattern.Toggle();",
+                "Select" => "var pattern = (SelectionItemPattern)element.GetCurrentPattern(SelectionItemPattern.Pattern);\npattern.Select();",
+                "GetText" => "var text = element.Current.Name;\nConsole.WriteLine($\"Text: {text}\");",
+                "Highlight" => "// Custom highlight code would go here",
+                _ => $"// {action} - not implemented"
             };
 
+            // Check if element supports the required pattern
+            string patternCheck = "";
+            var supportedPatterns = el.GetSupportedPatterns().Select(p => p.ProgrammaticName).ToList();
+            
+            switch (action)
+            {
+                case "Click":
+                    if (!supportedPatterns.Any(p => p.Contains("Invoke")))
+                        patternCheck = "// WARNING: This element may not support InvokePattern (Click)";
+                    break;
+                case "SetValue":
+                    if (!supportedPatterns.Any(p => p.Contains("Value")))
+                        patternCheck = "// WARNING: This element may not support ValuePattern (SetValue)";
+                    break;
+                case "Toggle":
+                    if (!supportedPatterns.Any(p => p.Contains("Toggle")))
+                        patternCheck = "// WARNING: This element may not support TogglePattern (Toggle)";
+                    break;
+                case "Select":
+                    if (!supportedPatterns.Any(p => p.Contains("SelectionItem")))
+                        patternCheck = "// WARNING: This element may not support SelectionItemPattern (Select)";
+                    break;
+            }
+
             string code = $@"
-// {action} on {el.Current.ControlType.LocalizedControlType}
+{comment}
+{patternCheck}
 {finding}
 if (element != null)
 {{
     {actCode}
     Thread.Sleep(300);
 }}
+else
+{{
+    throw new Exception(\"Element not found\");
+}}
 ";
             macroText.AppendText(code + Environment.NewLine);
-            statusLabel.Text = $"Added {action} to macro";
+            statusLabel.Text = $"Added {action} to macro ({el.Current.ControlType.LocalizedControlType})";
             HighlightSelectedElement(); // Show which element was added
         }
 
-        private void RunMacro()
+        private async void RunMacro()
         {
-            MessageBox.Show("Macro template generated. Copy and use in your C# project.", "Info");
+            // Execute the macro text line-by-line using UIA patterns
+            var code = macroText.Text;
+            statusLabel.Text = "Running macro...";
+            runMacroBtn.Enabled = false;
+            try
+            {
+                await Task.Run(() => ExecuteMacroCode(code));
+                MessageBox.Show("Macro executed successfully!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                statusLabel.Text = "Macro finished";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Macro failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                statusLabel.Text = "Macro failed";
+            }
+            finally
+            {
+                runMacroBtn.Enabled = true;
+            }
+        }
+
+        private AutomationElement lastFoundElement = null;
+
+        private void ExecuteMacroCode(string macroCode)
+        {
+            var lines = macroCode.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            var root = AutomationElement.RootElement;
+
+            foreach (var line in lines.Select(l => l.Trim()))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (line.StartsWith("//") || line.StartsWith("using ")) continue;
+
+                // Find element lines
+                if (line.Contains("FindFirst") && line.Contains("PropertyCondition"))
+                {
+                    PropertyCondition cond = null;
+                    if (line.Contains("AutomationIdProperty"))
+                    {
+                        var val = ExtractQuotedValue(line);
+                        cond = new PropertyCondition(AutomationElement.AutomationIdProperty, val);
+                    }
+                    else if (line.Contains("NameProperty"))
+                    {
+                        var val = ExtractQuotedValue(line);
+                        cond = new PropertyCondition(AutomationElement.NameProperty, val);
+                    }
+                    else if (line.Contains("ClassNameProperty"))
+                    {
+                        var val = ExtractQuotedValue(line);
+                        cond = new PropertyCondition(AutomationElement.ClassNameProperty, val);
+                    }
+
+                    if (cond != null)
+                    {
+                        lastFoundElement = root.FindFirst(TreeScope.Descendants, cond);
+                        if (lastFoundElement == null)
+                            throw new Exception($"Element not found for condition: {line}");
+                        Thread.Sleep(100);
+                        continue;
+                    }
+                }
+
+                // Action lines
+                if (line.Contains("SetFocus"))
+                {
+                    EnsureTarget();
+                    lastFoundElement.SetFocus();
+                    Thread.Sleep(200);
+                    continue;
+                }
+
+                if (line.Contains("InvokePattern") && line.Contains("Invoke"))
+                {
+                    EnsureTarget();
+                    (lastFoundElement.GetCurrentPattern(InvokePattern.Pattern) as InvokePattern)?.Invoke();
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                if (line.Contains("ValuePattern") && line.Contains("SetValue"))
+                {
+                    EnsureTarget();
+                    var value = ExtractQuotedValue(line);
+                    (lastFoundElement.GetCurrentPattern(ValuePattern.Pattern) as ValuePattern)?.SetValue(value);
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                if (line.Contains("TogglePattern") && line.Contains("Toggle"))
+                {
+                    EnsureTarget();
+                    (lastFoundElement.GetCurrentPattern(TogglePattern.Pattern) as TogglePattern)?.Toggle();
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                if (line.Contains("SelectionItemPattern") && line.Contains("Select"))
+                {
+                    EnsureTarget();
+                    (lastFoundElement.GetCurrentPattern(SelectionItemPattern.Pattern) as SelectionItemPattern)?.Select();
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                if (line.Contains("ExpandCollapsePattern") && (line.Contains("Expand") || line.Contains("Collapse")))
+                {
+                    EnsureTarget();
+                    var p = (lastFoundElement.GetCurrentPattern(ExpandCollapsePattern.Pattern) as ExpandCollapsePattern);
+                    if (line.Contains("Expand")) p?.Expand(); else p?.Collapse();
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                if (line.Contains("SendKeys"))
+                {
+                    EnsureTarget();
+                    lastFoundElement.SetFocus();
+                    Thread.Sleep(100);
+                    var keys = ExtractQuotedValue(line);
+                    SendKeys.SendWait(keys);
+                    Thread.Sleep(300);
+                    continue;
+                }
+            }
+        }
+
+        private void EnsureTarget()
+        {
+            if (lastFoundElement == null)
+                throw new Exception("No element selected/found to act on. Add a FindFirst line before actions.");
+        }
+
+        private string ExtractQuotedValue(string line)
+        {
+            var first = line.IndexOf('"');
+            if (first < 0) return string.Empty;
+            var second = line.IndexOf('"', first + 1);
+            if (second <= first) return string.Empty;
+            return line.Substring(first + 1, second - first - 1);
         }
 
         private void CopyMacro()
@@ -646,16 +833,20 @@ if (element != null)
 
         private void ClearMacro()
         {
-            macroText.Text = @"using System;
-using System.Windows.Automation;
-using System.Threading;
+            macroText.Text = @"// UI Automation Macro - Ready to Execute!
+// This macro can be run directly from the 'Run Script' button
 
-// Generated macro code
 var root = AutomationElement.RootElement;
 
-// Your automation code will be added here:
+// Example usage:
+// 1. Select elements from the list
+// 2. Choose actions (Click, SetFocus, SetValue, etc.)
+// 3. Click 'Add Element' to generate code
+// 4. Click 'Run Script' to execute!
+
+// Your automation steps will be added below:
 ";
-            statusLabel.Text = "Macro cleared";
+            statusLabel.Text = "Macro cleared - ready for automation!";
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
